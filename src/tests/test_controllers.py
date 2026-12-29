@@ -206,6 +206,45 @@ def test_process_file_content_splits_documents_using_chunk_size(
     ]
 
 
+def test_process_file_content_characterization_overlap_and_metadata(
+    test_settings: SimpleNamespace,
+    isolated_project_path: Path,
+):
+    # Phase 0 characterization (PLAN.md): pin the current pre-LangChain
+    # behaviour. Phase 1 intentionally changes both expectations: the
+    # splitter must honour overlap_size and propagate document metadata.
+    controller = ProcessController(project_id="1")
+    documents = [
+        Document(
+            page_content="alpha\nbeta\ngamma\n",
+            metadata={"source": "notes.txt", "project_id": 3},
+        )
+    ]
+
+    without_overlap = controller.process_file_content(
+        file_content=documents,
+        chunk_size=5,
+        overlap_size=0,
+    )
+    with_overlap = controller.process_file_content(
+        file_content=documents,
+        chunk_size=5,
+        overlap_size=100,
+    )
+
+    assert [chunk.page_content for chunk in without_overlap] == [
+        "alpha",
+        "beta",
+        "gamma",
+    ]
+    # Current behaviour: overlap_size is ignored by the simple splitter.
+    assert [chunk.page_content for chunk in with_overlap] == [
+        chunk.page_content for chunk in without_overlap
+    ]
+    # Current behaviour: splitter chunks drop the source document metadata.
+    assert [chunk.metadata for chunk in without_overlap] == [{}, {}, {}]
+
+
 def test_get_file_extension_returns_suffix_including_dot(
     test_settings: SimpleNamespace,
     isolated_project_path: Path,

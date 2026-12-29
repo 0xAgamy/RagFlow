@@ -256,6 +256,42 @@ def test_answer_rag_question_builds_prompt_from_retrieved_documents(
     assert generation_client.generated_prompts[0]["chat_history"] == history
 
 
+def test_answer_rag_question_exact_prompt_characterization(test_settings):
+    # Phase 0 characterization (PLAN.md): pin the exact prompt assembly
+    # (documents joined by "\n", footer separated by "\n\n") that the
+    # Phase 4 LangChain chain must reproduce.
+    controller, _, _, generation_client = make_controller(test_settings)
+    project = SimpleNamespace(project_id=2)
+
+    async def fake_search(**kwargs):
+        return [
+            SimpleNamespace(text="RAG retrieves relevant context.", score=0.95),
+            SimpleNamespace(text="The LLM uses that context.", score=0.80),
+        ]
+
+    controller.search_vector_db_collection = fake_search
+
+    answer, prompt, history = run(
+        controller.answer_rag_question(
+            project=project,
+            query="What is retrieval?",
+            limit=3,
+        )
+    )
+
+    assert answer == "A grounded answer"
+    assert prompt == (
+        "DOC 1: RAG retrieves relevant context.\n"
+        "DOC 2: The LLM uses that context.\n"
+        "\n"
+        "QUESTION: What is retrieval?"
+    )
+    assert history == [{"role": "system", "content": "SYSTEM"}]
+    assert generation_client.generated_prompts == [
+        {"prompt": prompt, "chat_history": history}
+    ]
+
+
 def test_answer_rag_question_returns_empty_tuple_without_documents(
     test_settings,
 ):

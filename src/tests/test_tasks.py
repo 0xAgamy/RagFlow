@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from tasks import data_indexing, file_processing
+from tasks import data_indexing, file_processing, process_workflow
 
 
 def run(awaitable):
@@ -354,3 +354,90 @@ def test_index_data_content_marks_insertion_failure(
     assert task.states[-1]["meta"]["signal"] == "insert_into_vector_db_error"
     assert engine.disposed is True
     assert vector_db.disconnected is True
+
+
+def test_push_after_process_task_indexes_previous_result(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Phase 0 characterization (PLAN.md): pin the process-and-push glue
+    # payloads that the Phase 5 LangGraph workflow must reproduce.
+    calls: list[dict[str, Any]] = []
+
+    async def fake_index(task_instance, project_id=None, do_reset=None):
+        calls.append(
+            {
+                "task_instance": task_instance,
+                "project_id": project_id,
+                "do_reset": do_reset,
+            }
+        )
+        return {
+            "signal": "insert_into_vector_db_success",
+            "inserted_item_count": 2,
+        }
+
+    monkeypatch.setattr(process_workflow, "_index_data_content", fake_index)
+
+    result = process_workflow.push_after_process_task.run(
+        {"project_id": 7, "do_reset": 1, "inserted_chunks": 3}
+    )
+
+    assert result == {
+        "project_id": 7,
+        "do_reset": 1,
+        "task_results": {
+            "signal": "insert_into_vector_db_success",
+            "inserted_item_count": 2,
+        },
+    }
+    assert calls == [
+        {
+            "task_instance": process_workflow.push_after_process_task,
+            "project_id": 7,
+            "do_reset": 1,
+        }
+    ]
+
+
+def test_process_workflow_starts_chain_and_returns_started_payload(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Phase 0 characterization (PLAN.md): pin the chain wiring and the
+    # WORKFLOW_STARTED payload returned to the /process-and-push route.
+    captured: dict[str, Any] = {}
+
+    class FakeChain:
+        def __init__(self, *signatures):
+            captured["tasks"] = [signature.task for signature in signatures]
+            captured["kwargs"] = [signature.kwargs for signature in signatures]
+
+        def apply_async(self):
+            return SimpleNamespace(id="workflow-123")
+
+    monkeypatch.setattr(process_workflow, "chain", FakeChain)
+
+    result = process_workflow.process_workflow.run(
+        project_id=7,
+        file_id=11,
+        chunk_size=100,
+        overlap_size=20,
+        do_reset=1,
+    )
+
+    assert result == {
+        "signal": "WORKFLOW_STARTED",
+        "workflow_id": "workflow-123",
+        "tasks": ["process_project_file", "index_data_content"],
+    }
+    assert captured["tasks"] == [
+        "tasks.file_processing.process_project_file",
+        "tasks.process_workflow.push_after_process_task",
+    ]
+    assert captured["kwargs"][0] == {
+        "project_id": 7,
+        "file_id": 11,
+        "chunk_size": 100,
+        "overlap_size": 20,
+        "do_reset": 1,
+    }
+    assert captured["kwargs"][1] == {}
