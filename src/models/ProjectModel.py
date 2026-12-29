@@ -51,15 +51,17 @@ class ProjectModel(BaseDataModel):
             return existing
 
     async def get_all_projects(self,page:int=1, page_size:int=10):
+        page=max(1,page)
+        page_size=max(1,page_size)
         async with self.db_client() as session:
             async with session.begin():
-                total_docs= await session.execute(select(
+                total_docs= (await session.execute(select(
                     func.count(Project.project_id)
 
-                )).scalar_one() 
-                total_pages = -(-total_docs // page_size)  
-                
+                ))).scalar_one()
+                total_pages = -(-total_docs // page_size)
+
                 query= select(Project).order_by(Project.project_id).offset((page -1) * page_size).limit(page_size)
-                projects= await session.execute(query).scalars().all()
+                projects= (await session.execute(query)).scalars().all()
             
         return projects, total_pages

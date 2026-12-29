@@ -17,8 +17,13 @@ class QdrantDBProvider(VectorDBInterface):
 
         if distance_method == DistanceMethodEnum.COSINE.value:
             self.distance_method= models.Distance.COSINE.value
-        else:
+        elif distance_method == DistanceMethodEnum.DOT.value or distance_method is None:
             self.distance_method= models.Distance.DOT.value
+        else:
+            raise ValueError(
+                f"Unsupported distance method {distance_method!r}; "
+                f"expected one of {[e.value for e in DistanceMethodEnum]}"
+            )
     
         self.logger= logging.getLogger("uvicorn")
 
@@ -97,34 +102,45 @@ class QdrantDBProvider(VectorDBInterface):
                 "Cannot insert into non-existent collection: %s", collection_name
             )
             return False
-        if not (len(texts) == len(vectors) == len(record_id or [])):
-            self.logger.error(
-                "Mismatched insert payload for %s: texts=%d vectors=%d ids=%d",
-                collection_name,
-                len(texts),
-                len(vectors),
-                len(record_id or []),
-            )
-            return False
 
         metadata= metadata if metadata is not None else [{} for _ in texts]
         record_id= record_id if record_id is not None else list(range(len(texts)))
 
+        if batch_size <= 0 or not (
+            len(texts) == len(vectors) == len(metadata) == len(record_id)
+        ):
+            self.logger.error(
+                "Mismatched insert payload for %s: texts=%d vectors=%d metadata=%d ids=%d",
+                collection_name,
+                len(texts),
+                len(vectors),
+                len(metadata),
+                len(record_id),
+            )
+            return False
+
+        if any(rid is None for rid in record_id):
+            self.logger.error(
+                "Cannot insert into %s without record ids", collection_name
+            )
+            return False
+
         for start in range(0,len(texts), batch_size):
             end= start + batch_size
-            points=[
-                models.PointStruct(
-                    id=rid,
-                    vector=vec,
-                    payload={"text":txt,"metadata":meta},
-                )
-                for rid, txt, vec, meta in zip(
-                    record_id[start:end], texts[start:end],
-                    vectors[start:end], metadata[start:end],
-                )
-            ]
 
             try:
+                points=[
+                    models.PointStruct(
+                        id=rid,
+                        vector=vec,
+                        payload={"text":txt,"metadata":meta},
+                    )
+                    for rid, txt, vec, meta in zip(
+                        record_id[start:end], texts[start:end],
+                        vectors[start:end], metadata[start:end],
+                    )
+                ]
+
                 await asyncio.to_thread(
                     self.client.upsert,
                     collection_name=collection_name,

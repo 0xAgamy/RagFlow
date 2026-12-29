@@ -16,8 +16,13 @@ class PgVectorProvider(VectorDBInterface):
         self.default_vector_size = default_vector_size
         if distance_method == DistanceMethodEnum.COSINE.value:
             distance_method= PgVectroDistanceMethodEnums.COSINE.value
-        else:
+        elif distance_method == DistanceMethodEnum.DOT.value or distance_method is None:
             distance_method= PgVectroDistanceMethodEnums.DOT.value
+        else:
+            raise ValueError(
+                f"Unsupported distance method {distance_method!r}; "
+                f"expected one of {[e.value for e in DistanceMethodEnum]}"
+            )
 
         self.distance_method = distance_method 
         self.index_threshold=index_threshold
@@ -51,7 +56,7 @@ class PgVectorProvider(VectorDBInterface):
         async with self.db_client() as session:
             async with session.begin():
                 list_tbls= sql_text(
-                    "SELECT tablename FROM pg_tables",
+                    "SELECT tablename FROM pg_tables "
                     "WHERE schemaname = current_schema() AND tablename LIKE :prefix"
                     )
 
@@ -235,8 +240,11 @@ class PgVectorProvider(VectorDBInterface):
                                 metadata:List=None,
                                 record_id:List=None,
                                 batch_size:int=50):
-        record_id = record_id or list(range(len(texts)))
-        if not (len(texts) == len(vectors) == len(record_id)):
+        record_id = record_id if record_id is not None else list(range(len(texts)))
+        metadata = metadata if metadata is not None else [None] * len(texts)
+        if batch_size <= 0 or not (
+            len(texts) == len(vectors) == len(record_id) == len(metadata)
+        ):
             self.logger.error("Mismatched insert payload")
             return False
 
@@ -244,12 +252,6 @@ class PgVectorProvider(VectorDBInterface):
         if not is_collection_exist:
             self.logger.error(f"Can not insert new records to not existing table: {collection_name}")
             return False
-    
-        if len(vectors) != len(record_id):
-            self.logger.error(f"Invalid data items for collections :{collection_name} ")
-            return False
-        if not metadata or len(metadata)==0:
-            metadata= [None] * len(texts) 
         async with self.db_client() as session:
             async with session.begin():
                 for i in range(0 , len(texts), batch_size):

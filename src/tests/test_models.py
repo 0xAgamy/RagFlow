@@ -36,6 +36,9 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self.value
 
+    def scalar_one(self):
+        return self.value
+
     def scalar(self):
         return self.value
 
@@ -130,6 +133,37 @@ def test_get_project_or_create_one_creates_missing_project(test_settings):
     assert session.added == [result]
     assert session.commits == 1
     assert session.refreshed == [result]
+
+
+def test_get_all_projects_counts_pages_and_returns_page(test_settings):
+    projects = [SimpleNamespace(project_id=11), SimpleNamespace(project_id=12)]
+    session = FakeSession(
+        [
+            FakeResult(value=25),
+            FakeResult(rows=projects),
+        ]
+    )
+    model = ProjectModel(session_factory_for(session))
+
+    result, total_pages = run(model.get_all_projects(page=2, page_size=10))
+
+    assert result == projects
+    assert total_pages == 3
+
+
+def test_get_asset_record_returns_single_record(test_settings):
+    asset = SimpleNamespace(asset_id=1)
+    session = FakeSession([FakeResult(value=asset)])
+    model = AssetModel(session_factory_for(session))
+
+    result = run(
+        model.get_asset_record(
+            asset_project_id=3,
+            asset_name="document.txt",
+        )
+    )
+
+    assert result is asset
 
 
 def test_chunk_model_batches_records_and_returns_count(test_settings):
