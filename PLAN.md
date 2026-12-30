@@ -25,8 +25,8 @@ public API surface unless a phase explicitly says so.
 
 | Area | Today | Target |
 |---|---|---|
-| Document loading | Custom `Document` dataclass in `controllers/ProcessController.py:12`; LangChain loaders imported but only used in commented-out code; active path decodes bytes and wraps text manually | LangChain loaders producing `langchain_core.documents.Document` |
-| Chunking | `process_simpler_splitter` splits on `"\n"`, ignores `overlap_size`, drops metadata (`metadata={}`) | `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size`, metadata propagated |
+| Document loading | `langchain_core.documents.Document` adopted (task 1); real `TextLoader`/`PyMuPDFLoader` via temp file in `get_file_loader` (task 2), original `source` preserved in metadata | LangChain loaders producing `langchain_core.documents.Document` |
+| Chunking | `process_file_content` uses `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size` (task 3); the old `process_simpler_splitter` remains until Phase 1 cleanup | `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size`, metadata propagated |
 | Embeddings/generation | Custom `LLMInterface` ABC; sync hand-written `OpenAIProvider` / `CoHereProvider` (`generate_text`, `embed_text`, `construct_prompt`); providers mutate the caller's `chat_history` list | LangChain `Embeddings` + chat models (`ainvoke`), factory returns LC objects |
 | Prompt templates | `TemplateParser` over `string.Template` locale files (`en`/`ar`) | `ChatPromptTemplate` built from the same locale strings |
 | Vector DB | Custom async `VectorDBInterface` with `QdrantDBProvider` / `PgVectorProvider`; collection name `collection_{embedding_size}_{project_id}`; point/record ids = chunk ids | LangChain `VectorStore` implementations (or adapters) exposing retrievers; same naming/id conventions |
@@ -35,9 +35,9 @@ public API surface unless a phase explicitly says so.
 | Query workflow | Direct controller calls in `routes/nlp.py` (`search_index`, `ask`) | LangGraph graph (Phase 6, optional/stretch) |
 
 Already present: `langchain==1.2.15`, `langchain-community`, `langchain-text-splitters`
-in `src/requirements.txt`. Not yet present: `langgraph` and the provider
-packages (`langchain-openai`, `langchain-cohere`, `langchain-qdrant`,
-`langchain-postgres`), which Phase 0 must pin.
+in `src/requirements.txt`. Phase 0 pinned `langgraph` and the provider
+packages (`langchain-openai`, `langchain-cohere`, `langchain-qdrant`);
+`langchain-postgres` was deliberately not added (custom adapter decision).
 
 ---
 
@@ -111,12 +111,12 @@ requirements, characterization tests green.
 
 Replace `ProcessController`'s custom document handling with LangChain's.
 
-- [ ] Delete the local `Document` dataclass; use
+- [x] Delete the local `Document` dataclass; use
       `langchain_core.documents.Document` everywhere (`page_content`, `metadata`)
-- [ ] `get_file_loader`: build real loaders from stored bytes — write bytes to
+- [x] `get_file_loader`: build real loaders from stored bytes — write bytes to
       a temp file (or use byte loaders) and use `TextLoader` / `PyMuPDFLoader`
       by extension, replacing the commented-out implementation
-- [ ] `process_file_content`: use `RecursiveCharacterTextSplitter` with the
+- [x] `process_file_content`: use `RecursiveCharacterTextSplitter` with the
       request's `chunk_size` and `overlap_size` (the current splitter ignores overlap)
 - [ ] Propagate metadata per chunk: `source`, `project_id`, `asset_id`/`file_id`,
       and `chunkd_order` — today splitter chunks get `metadata={}`
@@ -126,6 +126,13 @@ Replace `ProcessController`'s custom document handling with LangChain's.
       metadata preserved end-to-end into `DataChunk` records
 - [ ] Remove now-unused imports (`TextLoader`/`PyMuPDFLoader` dead code path,
       custom splitter) once the LC path is proven
+- [ ] (Clean Architecture) Start the layering with this slice: create
+      `src/domain/` (chunk metadata/splitting concepts as framework-free
+      types: no FastAPI, SQLAlchemy, or vendor imports) and
+      `src/application/` (document use-case service orchestrating
+      load → split); LangChain loaders/splitter live in infrastructure
+      adapters behind application ports, and `ProcessController` delegates
+      to the application service (kept as a facade until Phase 7)
 
 Exit criteria: `process_project_file` produces equivalent (now overlapping,
 metadata-carrying) chunks; controller/task tests updated and green.
@@ -153,6 +160,18 @@ Replace `LLMInterface` + hand-written providers.
       instead of factory returning `None`
 - [ ] Tests: factory returns LC types per backend; fake embeddings/chat models
       drive controller tests; truncation of over-long inputs still applied
+- [ ] (Clean Architecture) Define application ports for chat/embeddings
+      (`Protocol`s in `src/application/ports/` with application-owned DTOs
+      for messages/requests/results — no LangChain/vendor types in port
+      signatures); infrastructure LLM adapters implement the ports and map
+      LC/SDK types inside the adapter only
+- [ ] (Clean Architecture) Unify the composition root: one factory imported
+      only by `main.py`/`celery_app.py` that builds concrete adapters and
+      injects them (plus `Settings`) into application services via
+      constructors — replacing the duplicated wiring in `startup_span` /
+      `get_setup_utils` and `BaseController`'s global `get_settings()` for
+      migrated services; routes receive services via FastAPI `Depends`
+      providers reading `app.state` registrations
 
 Exit criteria: generation and embedding call sites use LC objects; old
 `generate_text`/`embed_text`/`construct_prompt` surface removed or reduced to
@@ -180,6 +199,17 @@ Expose Qdrant and PGVector through the `VectorStore` + retriever interfaces.
       the insert result)
 - [ ] Tests: fake/in-memory vector store tests for the controller; adapter
       unit tests for id/payload mapping; keep existing provider tests green
+- [ ] (Clean Architecture) Introduce persistence ports and domain entities:
+      `Protocol` repositories for Project/Asset/Chunk in
+      `src/application/repositories/`, persistence-ignorant domain entities
+      in `src/domain/entities/`, and SQLAlchemy implementations (today's
+      `models/*Model` classes, sessionmaker injected like a `DbContext`)
+      under infrastructure with ORM↔domain mapping inside the repositories —
+      application services stop receiving ORM objects
+- [ ] (Clean Architecture) Put the vector-store port at application level
+      (index/search DTOs in application types); the Qdrant official store
+      and the custom PGVector adapter are infrastructure implementations of
+      that port, and `VectorDBInterface` becomes infrastructure-internal
 
 Exit criteria: indexing and search run on `VectorStore` APIs for at least one
 backend with the other behind the same interface; re-index smoke test passes
@@ -203,6 +233,12 @@ against a real Qdrant (and PGVector if used) via docker services.
       `RetrievedDocument`s with scores as today
 - [ ] Tests: deterministic fake retriever + fake chat model assert the exact
       composed prompt (system + documents + footer) and the empty-context path
+- [ ] (Clean Architecture) Slim the presentation layer: route handlers only
+      map HTTP DTOs (`routes/schemes/`) ↔ application DTOs and invoke
+      application services obtained via `Depends`; remove direct model/task
+      imports from routes (e.g. `routes/nlp.py` importing `ProjectModel`,
+      `ChunkModel`, `index_data_content`) so endpoints go through the
+      indexing/RAG application services like the workers do
 
 Exit criteria: `ask` and `search` endpoints behave identically from the
 client's perspective, powered by a composable chain instead of manual string
@@ -234,6 +270,12 @@ Replace the Celery chain + paging loop with an explicit graph.
 - [ ] Tests: graph unit tests with fake nodes/deps per branch (success,
       missing asset, no files, insert failure); task tests updated from
       `_process_project_file`/`_index_data_content` internals to graph level
+- [ ] (Clean Architecture) Place the graph in `src/application/workflows/`:
+      nodes depend only on application services, ports, and domain DTOs (no
+      FastAPI/Celery/SQLAlchemy imports in the graph module); Celery tasks
+      become thin background entry points (like an ASP.NET worker host) that
+      obtain the compiled graph from the composition root, invoke it, and
+      translate state to task payloads/`update_state`
 
 Exit criteria: `/process-and-push/{project_id}` end-to-end behaviour matches
 the Celery chain it replaces; no more `push_after_process_task` glue.
@@ -247,6 +289,9 @@ Only if Phase 4's chain needs branching logic.
 - [ ] Add a branch only for a concrete need (e.g. query rewriting/retry on low
       scores, citation assembly); otherwise keep Phase 4's LCEL chain
 - [ ] Reuse the Phase 4 prompt templates and retriever inside nodes
+- [ ] (Clean Architecture) Same placement rule as Phase 5: the query graph
+      lives in `src/application/workflows/` and `routes/nlp.py` handlers
+      only invoke it through the injected application service
 - [ ] Tests per branch with fakes, as in Phase 5
 
 Exit criteria: query path is a graph only where branching earns its keep.
@@ -268,6 +313,24 @@ Exit criteria: query path is a graph only where branching earns its keep.
       entry points moved
 - [ ] No Alembic migration expected; if payload/metadata changes require one,
       add it in this phase with a downgrade path
+- [ ] (Clean Architecture) Complete the folder restructure into layers,
+      incrementally introduced in Phases 1–5: `src/domain/` (entities, value
+      objects, domain rules — no framework imports), `src/application/`
+      (services/use cases, workflows, ports, repository interfaces, DTOs),
+      `src/infrastructure/` (persistence ORM + repository implementations,
+      LLM/vector/storage/template adapters, composition-root factory), and
+      `src/presentation/` (FastAPI routes + schemas, Celery task entry
+      points). Move `controllers/` → `application/services/`,
+      `models/db_schemes/` + `*Model` repositories →
+      `infrastructure/persistence/`, `stores/` → `infrastructure/`
+      (llm/vectordb/storage/templates), `routes/` → `presentation/api/`,
+      `tasks/` → `presentation/workers/`; `main.py` and `celery_app.py`
+      remain the only composition roots at `src/` level. Update all imports,
+      tests, and docker entrypoints accordingly
+- [ ] (Clean Architecture) Finish domain-entity adoption: no ORM objects
+      cross the application boundary (repositories map ORM ↔ domain
+      entities), ports carry application DTOs only, and the Phase 1–2
+      facades/shims (`ProcessController`, transitional LLM shim) are deleted
 
 Exit criteria: codebase has one way to do each job; no LC-unaware duplicates
 of loaders, embeddings, chat, or vector search remain.
@@ -285,6 +348,12 @@ of loaders, embeddings, chat, or vector search remain.
       Phase 1; payload ids in Phase 3) and sanity-check retrieval quality
 - [ ] Compare before/after on a sample corpus: chunk counts, inserted counts,
       answer prompts (capture `full_prompt` from `/ask` responses)
+- [ ] (Clean Architecture) Verify layering with automated architecture
+      tests (import-linter config or AST-based test): `domain` imports only
+      stdlib/domain; `application` imports `domain` + ports/DTOs only (no
+      FastAPI, Celery, SQLAlchemy, or vendor SDKs); `infrastructure` does
+      not import `presentation`; concrete provider/client construction
+      happens only in the composition roots/factories (grep-guarded)
 - [ ] Rollback plan: each phase is a separate PR off `lang-change`;
       reverting a phase restores the previous adapter path — do not merge
       `lang-change` to `main` until Phases 1–5 and 7–8 checklists are complete

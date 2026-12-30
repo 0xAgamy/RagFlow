@@ -2,16 +2,12 @@ from .BaseController import BaseController
 from .ProjectController import ProjectController
 
 from langchain_community.document_loaders import TextLoader, PyMuPDFLoader
+from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from models import ProcessingEnum
 import os
+from tempfile import NamedTemporaryFile
 from typing import List
-from dataclasses import dataclass
-
-@dataclass
-class Document:
-    page_content:str
-    metadata: dict
 
 class ProcessController(BaseController):
     def __init__(self,project_id:str):
@@ -25,60 +21,47 @@ class ProcessController(BaseController):
 
 
     def get_file_loader(self,content,source):
-        text = content.decode("utf-8")
-        return [
-        Document(
-            page_content=text,
-            metadata={
-                "source": source
-            }
-        )
-    ]
-        
+        file_ext = self.get_file_extension(file_id=source).lower() if source else ""
+        if file_ext not in (ProcessingEnum.TXT.value, ProcessingEnum.PDF.value):
+            return None
 
-    
+        tmp_path = None
+        try:
+            with NamedTemporaryFile(delete=False, suffix=file_ext) as tmp_file:
+                tmp_file.write(content)
+                tmp_path = tmp_file.name
 
-    # def get_file_loader(self,file_id:str):
-    #     file_ext= self.get_file_extension(file_id=file_id)
-    #     file_path= os.path.join(
-    #         self.project_path,
-    #         file_id
-    #     )
-    #     if not os.path.exists(file_path):
-    #         return None
-    #     if file_ext== ProcessingEnum.TXT.value:
-    #         return TextLoader(file_path,encoding='utf-8')
-        
-    #     if file_ext== ProcessingEnum.PDF.value:
-    #         return PyMuPDFLoader(file_path)
+            if file_ext == ProcessingEnum.TXT.value:
+                documents = TextLoader(tmp_path, encoding="utf-8").load()
+            else:
+                documents = PyMuPDFLoader(tmp_path).load()
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except FileNotFoundError:
+                    pass
 
-    #     return None
-    # def get_file_content(self,file_id:str):
-    #     loader= self.get_file_loader(file_id=file_id)
-    #     if loader:
-    #         return loader.load()
-    #     return None
-    
+        for document in documents:
+            document.metadata["source"] = source
+
+        return documents
+
     def process_file_content(self,file_content:list,
                               chunk_size:int=100,
                                 overlap_size:int=20):
 
-        file_content_texts= [
-            rec.page_content
-            for rec in file_content
-        ]
-        file_content_metadata=[
-            rec.metadata
-            for rec in file_content
-        ]
-        chunks= self.process_simpler_splitter(
-            texts=file_content_texts,
-            metadatas=file_content_metadata,
+        if chunk_size is None:
+            chunk_size = 100
+        if overlap_size is None:
+            overlap_size = 20
+
+        splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
+            chunk_overlap=overlap_size,
         )
 
-
-        return chunks
+        return splitter.split_documents(file_content)
 
 
     def process_simpler_splitter(self,

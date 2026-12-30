@@ -5,8 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from langchain_core.documents import Document
+
 from controllers.DataController import DataController
-from controllers.ProcessController import Document, ProcessController
+from controllers.ProcessController import ProcessController
 from controllers.ProjectController import ProjectController
 
 
@@ -153,6 +155,41 @@ def test_process_file_loader_decodes_content_and_preserves_source(
     assert documents[0].metadata == {"source": "documents/notes.txt"}
 
 
+def test_process_file_loader_loads_pdf_and_preserves_source(
+    test_settings: SimpleNamespace,
+    isolated_project_path: Path,
+):
+    import fitz
+
+    controller = ProcessController(project_id="1")
+    pdf = fitz.open()
+    page = pdf.new_page()
+    page.insert_text((72, 72), "Hello PDF")
+    content = pdf.tobytes()
+    pdf.close()
+
+    documents = controller.get_file_loader(
+        content,
+        source="documents/notes.pdf",
+    )
+
+    assert documents is not None
+    assert len(documents) == 1
+    assert "Hello PDF" in documents[0].page_content
+    assert documents[0].metadata["source"] == "documents/notes.pdf"
+
+
+def test_process_file_loader_returns_none_for_unsupported_extension(
+    test_settings: SimpleNamespace,
+    isolated_project_path: Path,
+):
+    controller = ProcessController(project_id="1")
+
+    assert (
+        controller.get_file_loader(b"data", source="documents/notes.docx") is None
+    )
+
+
 def test_process_simpler_splitter_groups_lines_into_chunks(
     test_settings: SimpleNamespace,
     isolated_project_path: Path,
@@ -188,61 +225,67 @@ def test_process_file_content_splits_documents_using_chunk_size(
     controller = ProcessController(project_id="1")
     documents = [
         Document(
-            page_content="alpha\nbeta\ngamma",
+            page_content="one two three four five six seven eight nine ten",
             metadata={"source": "notes.txt"},
         )
     ]
 
     chunks = controller.process_file_content(
         file_content=documents,
-        chunk_size=5,
-        overlap_size=2,
+        chunk_size=20,
+        overlap_size=0,
     )
 
     assert [chunk.page_content for chunk in chunks] == [
-        "alpha",
-        "beta",
-        "gamma",
+        "one two three four",
+        "five six seven",
+        "eight nine ten",
     ]
+    assert all(chunk.metadata["source"] == "notes.txt" for chunk in chunks)
 
 
-def test_process_file_content_characterization_overlap_and_metadata(
+def test_process_file_content_honours_overlap_and_preserves_metadata(
     test_settings: SimpleNamespace,
     isolated_project_path: Path,
 ):
-    # Phase 0 characterization (PLAN.md): pin the current pre-LangChain
-    # behaviour. Phase 1 intentionally changes both expectations: the
-    # splitter must honour overlap_size and propagate document metadata.
+    # Phase 1 task 3 (PLAN.md): replaced the Phase 0 characterization that
+    # pinned the old simple splitter ignoring overlap and dropping metadata.
     controller = ProcessController(project_id="1")
     documents = [
         Document(
-            page_content="alpha\nbeta\ngamma\n",
+            page_content="one two three four five six seven eight nine ten",
             metadata={"source": "notes.txt", "project_id": 3},
         )
     ]
 
     without_overlap = controller.process_file_content(
         file_content=documents,
-        chunk_size=5,
+        chunk_size=20,
         overlap_size=0,
     )
     with_overlap = controller.process_file_content(
         file_content=documents,
-        chunk_size=5,
-        overlap_size=100,
+        chunk_size=20,
+        overlap_size=10,
     )
 
     assert [chunk.page_content for chunk in without_overlap] == [
-        "alpha",
-        "beta",
-        "gamma",
+        "one two three four",
+        "five six seven",
+        "eight nine ten",
     ]
-    # Current behaviour: overlap_size is ignored by the simple splitter.
+    # Overlap is honoured: repeated content appears across chunk boundaries.
     assert [chunk.page_content for chunk in with_overlap] == [
-        chunk.page_content for chunk in without_overlap
+        "one two three four",
+        "four five six seven",
+        "six seven eight",
+        "eight nine ten",
     ]
-    # Current behaviour: splitter chunks drop the source document metadata.
-    assert [chunk.metadata for chunk in without_overlap] == [{}, {}, {}]
+    # Source document metadata is preserved on every chunk.
+    assert all(
+        chunk.metadata == {"source": "notes.txt", "project_id": 3}
+        for chunk in without_overlap
+    )
 
 
 def test_get_file_extension_returns_suffix_including_dot(
