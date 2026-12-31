@@ -26,7 +26,7 @@ public API surface unless a phase explicitly says so.
 | Area | Today | Target |
 |---|---|---|
 | Document loading | `langchain_core.documents.Document` adopted (task 1); real `TextLoader`/`PyMuPDFLoader` via temp file in `get_file_loader` (task 2), original `source` preserved in metadata | LangChain loaders producing `langchain_core.documents.Document` |
-| Chunking | `process_file_content` uses `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size` (task 3); the old `process_simpler_splitter` remains until Phase 1 cleanup | `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size`, metadata propagated |
+| Chunking | `RecursiveCharacterTextSplitter` via infrastructure adapter behind application port (tasks 3, 8); `process_file_content` stamps `source`/`project_id`/`asset_id`/`file_id`/`chunkd_order` per chunk (task 4); custom splitter deleted (task 7) | `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size`, metadata propagated |
 | Embeddings/generation | Custom `LLMInterface` ABC; sync hand-written `OpenAIProvider` / `CoHereProvider` (`generate_text`, `embed_text`, `construct_prompt`); providers mutate the caller's `chat_history` list | LangChain `Embeddings` + chat models (`ainvoke`), factory returns LC objects |
 | Prompt templates | `TemplateParser` over `string.Template` locale files (`en`/`ar`) | `ChatPromptTemplate` built from the same locale strings |
 | Vector DB | Custom async `VectorDBInterface` with `QdrantDBProvider` / `PgVectorProvider`; collection name `collection_{embedding_size}_{project_id}`; point/record ids = chunk ids | LangChain `VectorStore` implementations (or adapters) exposing retrievers; same naming/id conventions |
@@ -118,15 +118,15 @@ Replace `ProcessController`'s custom document handling with LangChain's.
       by extension, replacing the commented-out implementation
 - [x] `process_file_content`: use `RecursiveCharacterTextSplitter` with the
       request's `chunk_size` and `overlap_size` (the current splitter ignores overlap)
-- [ ] Propagate metadata per chunk: `source`, `project_id`, `asset_id`/`file_id`,
+- [x] Propagate metadata per chunk: `source`, `project_id`, `asset_id`/`file_id`,
       and `chunkd_order` — today splitter chunks get `metadata={}`
-- [ ] Update `tasks/file_processing.py` chunk-record creation to consume LC
+- [x] Update `tasks/file_processing.py` chunk-record creation to consume LC
       `Document`s (`.page_content`, `.metadata`) with no schema changes
-- [ ] Tests: loader selection by extension, splitter honours size/overlap,
+- [x] Tests: loader selection by extension, splitter honours size/overlap,
       metadata preserved end-to-end into `DataChunk` records
-- [ ] Remove now-unused imports (`TextLoader`/`PyMuPDFLoader` dead code path,
+- [x] Remove now-unused imports (`TextLoader`/`PyMuPDFLoader` dead code path,
       custom splitter) once the LC path is proven
-- [ ] (Clean Architecture) Start the layering with this slice: create
+- [x] (Clean Architecture) Start the layering with this slice: create
       `src/domain/` (chunk metadata/splitting concepts as framework-free
       types: no FastAPI, SQLAlchemy, or vendor imports) and
       `src/application/` (document use-case service orchestrating

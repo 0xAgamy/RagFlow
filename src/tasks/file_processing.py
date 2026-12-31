@@ -135,22 +135,27 @@ async def _process_project_file(task_instance,
                 file_content=file_content,
                 chunk_size=chunk_size,
                 overlap_size=overlap_size,
+                asset_id=asset_id,
+                file_id=file_id,
             )
 
             if file_chunks is None or len(file_chunks) == 0:
 
                 logger.error(f"No chunks for file_id: {file_id}")
                 pass
-            file_chunks_records= [
-                DataChunk(
-                    chunk_text= chunk.page_content,
-                    chunk_metadata= chunk.metadata,
-                    chunkd_order= i+1,
-                    chunk_project_id= project.project_id,
-                    chunk_asset_id=asset_id
+            file_chunks_records= []
+            for i, chunk in enumerate(file_chunks):
+                
+                metadata = dict(chunk.metadata or {})
+                file_chunks_records.append(
+                    DataChunk(
+                        chunk_text= chunk.page_content,
+                        chunk_metadata= metadata,
+                        chunkd_order= metadata.get("chunkd_order", i+1),
+                        chunk_project_id= project.project_id,
+                        chunk_asset_id=asset_id
+                    )
                 )
-                for i, chunk in enumerate(file_chunks)
-            ]
 
         
             no_records+= await chunk_model.insert_many_chunks(chunks= file_chunks_records)

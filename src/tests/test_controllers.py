@@ -190,25 +190,6 @@ def test_process_file_loader_returns_none_for_unsupported_extension(
     )
 
 
-def test_process_simpler_splitter_groups_lines_into_chunks(
-    test_settings: SimpleNamespace,
-    isolated_project_path: Path,
-):
-    controller = ProcessController(project_id="1")
-
-    chunks = controller.process_simpler_splitter(
-        texts=["first line\nsecond line\nthird", "fourth"],
-        metadatas=[{"source": "a"}, {"source": "b"}],
-        chunk_size=12,
-    )
-
-    assert [chunk.page_content for chunk in chunks] == [
-        "first line\nsecond line",
-        "third fourth",
-    ]
-    assert all(isinstance(chunk, Document) for chunk in chunks)
-
-
 def test_process_file_content_returns_no_chunks_for_empty_input(
     test_settings: SimpleNamespace,
     isolated_project_path: Path,
@@ -242,6 +223,8 @@ def test_process_file_content_splits_documents_using_chunk_size(
         "eight nine ten",
     ]
     assert all(chunk.metadata["source"] == "notes.txt" for chunk in chunks)
+    assert [chunk.metadata["chunkd_order"] for chunk in chunks] == [1, 2, 3]
+    assert all(chunk.metadata["project_id"] == "1" for chunk in chunks)
 
 
 def test_process_file_content_honours_overlap_and_preserves_metadata(
@@ -267,6 +250,8 @@ def test_process_file_content_honours_overlap_and_preserves_metadata(
         file_content=documents,
         chunk_size=20,
         overlap_size=10,
+        asset_id=11,
+        file_id="documents/notes.txt",
     )
 
     assert [chunk.page_content for chunk in without_overlap] == [
@@ -281,11 +266,22 @@ def test_process_file_content_honours_overlap_and_preserves_metadata(
         "six seven eight",
         "eight nine ten",
     ]
-    # Source document metadata is preserved on every chunk.
-    assert all(
-        chunk.metadata == {"source": "notes.txt", "project_id": 3}
-        for chunk in without_overlap
-    )
+    # Source document metadata is preserved on every chunk; project_id is
+    # stamped from the controller and chunkd_order is 1-based per chunk.
+    assert [chunk.metadata for chunk in without_overlap] == [
+        {"source": "notes.txt", "project_id": "1", "chunkd_order": 1},
+        {"source": "notes.txt", "project_id": "1", "chunkd_order": 2},
+        {"source": "notes.txt", "project_id": "1", "chunkd_order": 3},
+    ]
+    # asset_id/file_id are propagated when the caller supplies them.
+    assert with_overlap[0].metadata == {
+        "source": "notes.txt",
+        "project_id": "1",
+        "asset_id": 11,
+        "file_id": "documents/notes.txt",
+        "chunkd_order": 1,
+    }
+    assert [chunk.metadata["chunkd_order"] for chunk in with_overlap] == [1, 2, 3, 4]
 
 
 def test_get_file_extension_returns_suffix_including_dot(

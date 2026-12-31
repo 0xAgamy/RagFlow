@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from langchain_core.documents import Document
 
+from controllers.ProcessController import ProcessController as RealProcessController
 from tasks import data_indexing, file_processing, process_workflow
 
 
@@ -126,8 +128,28 @@ def install_file_processing_fakes(
         def get_file_loader(self, content, source):
             return [SimpleNamespace(page_content=content.decode(), metadata={})]
 
-        def process_file_content(self, file_content, chunk_size, overlap_size):
-            return [SimpleNamespace(page_content="chunk", metadata={"source": "fake"})]
+        def process_file_content(
+            self, file_content, chunk_size, overlap_size, asset_id=None, file_id=None
+        ):
+            state["process_kwargs"] = {
+                "chunk_size": chunk_size,
+                "overlap_size": overlap_size,
+                "asset_id": asset_id,
+                "file_id": file_id,
+            }
+            # Mirror the real controller: LC Documents with stamped metadata.
+            return [
+                Document(
+                    page_content="chunk",
+                    metadata={
+                        "source": "fake",
+                        "project_id": 7,
+                        "asset_id": asset_id,
+                        "file_id": file_id,
+                        "chunkd_order": 1,
+                    },
+                )
+            ]
 
     monkeypatch.setattr(file_processing, "get_setup_utils", get_setup_utils)
     monkeypatch.setattr(file_processing, "ProjectModel", FakeProjectModel)
@@ -173,12 +195,71 @@ def test_process_project_file_successfully_indexes_stored_content(
     }
     assert state["asset_lookup"] == (7, "asset-document.txt")
     assert state["processed_project_id"] == 7
+    # asset_id (11) / file_id (asset name) are propagated for chunk metadata.
+    assert state["process_kwargs"] == {
+        "chunk_size": 100,
+        "overlap_size": 20,
+        "asset_id": 11,
+        "file_id": "asset-document.txt",
+    }
     assert state["inserted_chunks"][0].chunk_text == "chunk"
     assert state["inserted_chunks"][0].chunk_project_id == 7
+    # LC Document fields map onto the record with no schema changes.
+    assert state["inserted_chunks"][0].chunk_metadata == {
+        "source": "fake",
+        "project_id": 7,
+        "asset_id": 11,
+        "file_id": "asset-document.txt",
+        "chunkd_order": 1,
+    }
+    assert state["inserted_chunks"][0].chunkd_order == 1
+    assert state["inserted_chunks"][0].chunk_asset_id == 11
     assert task.states[-1]["state"] == "SUCCESS"
     assert storage.reads == ["asset-document.txt"]
     assert engine.disposed is True
     assert vector_db.disconnected is True
+
+
+def test_process_project_file_with_real_controller_stamps_chunk_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_project_path,
+):
+    # Phase 1 task 6 (PLAN.md): end-to-end (fake storage/models, real
+    # ProcessController → loader → splitter → stamped metadata → DataChunk).
+    state: dict[str, Any] = {}
+    install_file_processing_fakes(
+        monkeypatch,
+        asset_record=FakeAssetRecord(),
+        state=state,
+    )
+    monkeypatch.setattr(
+        file_processing, "ProcessController", RealProcessController
+    )
+    task = FakeTaskInstance()
+
+    run(
+        file_processing._process_project_file(
+            task,
+            project_id=7,
+            file_id="asset-document.txt",
+            chunk_size=100,
+            overlap_size=20,
+            do_reset=0,
+        )
+    )
+
+    record = state["inserted_chunks"][0]
+    assert record.chunk_text == "first line\nsecond line"
+    assert record.chunk_metadata == {
+        "source": "asset-document.txt",
+        "project_id": 7,
+        "asset_id": 11,
+        "file_id": "asset-document.txt",
+        "chunkd_order": 1,
+    }
+    assert record.chunkd_order == 1
+    assert record.chunk_asset_id == 11
+    assert record.chunk_project_id == 7
 
 
 def test_process_project_file_reports_missing_asset_and_cleans_up(
