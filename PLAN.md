@@ -146,7 +146,7 @@ Replace `LLMInterface` + hand-written providers.
       `LLMProviderFactory`, driven by the existing settings
       (model ids, `DEFAULT_GENERATION_TEMPERATURE`,
       `DEFAULT_GENERATION_MAX_OUTPUT_TOKENS`, `DEFAULT_INPUT_MAX_CHARACTERS`)
-- [ ] Introduce a transitional shim if needed: keep an internal interface
+- [x] Introduce a transitional shim if needed: keep an internal interface
       exposing `chat_model` (a `BaseChatModel`) and `embeddings`
       (an `Embeddings` instance, async `aembed_documents`/`aembed_query`)
       so `NLPController` and tasks can be migrated one call site at a time

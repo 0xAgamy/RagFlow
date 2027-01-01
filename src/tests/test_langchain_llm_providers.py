@@ -1,5 +1,6 @@
 """Phase 2 task 1: LangChain providers behind LLMProviderFactory (no network)."""
 
+import asyncio
 from types import SimpleNamespace
 
 from langchain_cohere import ChatCohere, CohereEmbeddings
@@ -125,3 +126,53 @@ def test_cohere_embed_text_distinguishes_query_and_document_input_types():
 
     assert provider.embed_text(["document"], document_type="document") == [[0.1, 0.2]]
     assert fake_embeddings.document_calls == [["docum"]]
+
+
+class FakeAsyncChatModel:
+    def __init__(self):
+        self.bound_kwargs = {}
+        self.calls = []
+
+    def bind(self, **kwargs):
+        self.bound_kwargs = kwargs
+        return self
+
+    async def ainvoke(self, messages):
+        self.calls.append(messages)
+        return SimpleNamespace(content="async generated")
+
+
+def run(awaitable):
+    return asyncio.run(awaitable)
+
+
+def test_agenerate_messages_uses_ainvoke_and_binds_generation_params():
+    provider = LangChainCohereProvider(
+        api_key="test", default_generation_max_output_tokens=99
+    )
+    fake_chat = FakeAsyncChatModel()
+    provider.chat_model = fake_chat
+    messages = [SystemMessage(content="SYS"), HumanMessage(content="hello")]
+
+    result = run(provider.agenerate_messages(messages, temperature=0.3))
+
+    assert result == "async generated"
+    assert fake_chat.calls == [messages]
+    assert fake_chat.bound_kwargs == {"temperature": 0.3, "max_tokens": 99}
+
+
+def test_openai_aembed_text_uses_aembed_documents():
+    class FakeAsyncOpenAIEmbeddings:
+        def __init__(self):
+            self.document_calls = []
+
+        async def aembed_documents(self, texts):
+            self.document_calls.append(texts)
+            return [[0.5] for _ in texts]
+
+    provider = LangChainOpenAIProvider(api_key="sk-test")
+    fake_embeddings = FakeAsyncOpenAIEmbeddings()
+    provider.embeddings = fake_embeddings
+
+    assert run(provider.aembed_text(["a long document text"])) == [[0.5]]
+    assert fake_embeddings.document_calls == [["a long document text"]]
