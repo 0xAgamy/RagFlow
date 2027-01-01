@@ -152,7 +152,7 @@ Replace `LLMInterface` + hand-written providers.
       so `NLPController` and tasks can be migrated one call site at a time
 - [x] Replace `construct_prompt` dict-building with LC message types
       (`SystemMessage`/`HumanMessage`/`ChatPromptTemplate` values)
-- [ ] Fix by construction: no mutation of caller's history list, no sync SDK
+- [x] Fix by construction: no mutation of caller's history list, no sync SDK
       calls on the event loop (use `ainvoke`/`aembed_*`)
 - [ ] Preserve Cohere query/document `input_type` distinction via the LC
       embeddings API; preserve OpenAI `base_url` support

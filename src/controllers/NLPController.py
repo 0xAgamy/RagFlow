@@ -43,7 +43,7 @@ class NLPController(BaseController):
         texts= [c.chunk_text for c in chunks ]
         metadata= [c.chunk_metadata for c in chunks]
 
-        vectors=self.embedding_client.embed_text(text=texts,
+        vectors=await self.embedding_client.aembed_text(text=texts,
                                              document_type=DocumentTypeEnum.DOCUMENT.value)
 
         # create collection if not exists 
@@ -72,7 +72,7 @@ class NLPController(BaseController):
         project_id=project.project_id
         )
          
-        vectors= self.embedding_client.embed_text(text=text,
+        vectors= await self.embedding_client.aembed_text(text=text,
                                                 document_type=DocumentTypeEnum.QUERY.value)
         
         if not vectors or len(vectors)==0:

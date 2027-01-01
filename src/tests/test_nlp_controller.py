@@ -54,7 +54,7 @@ class FakeEmbeddingClient:
         self.embed_calls: list[dict[str, Any]] = []
         self.embeddings = [[0.1, 0.2, 0.3]]
 
-    def embed_text(self, text, document_type=None):
+    async def aembed_text(self, text, document_type=None):
         self.embed_calls.append({"text": text, "document_type": document_type})
         return self.embeddings
 
