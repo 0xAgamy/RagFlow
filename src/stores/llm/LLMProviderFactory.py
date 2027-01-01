@@ -1,5 +1,11 @@
 from .LLMEnums import LLMEnums
-from .providers import OpenAIProvider, CoHereProvider
+
+# Phase 2 task 1: LangChain-backed providers (infrastructure layer),
+# exposed under the previous provider names for a compatible surface.
+from infrastructure.llm_providers import (
+    LangChainCohereProvider as CoHereProvider,
+    LangChainOpenAIProvider as OpenAIProvider,
+)
 class LLMProviderFactory:
     def __init__(self,config:dict):
         self.config=config

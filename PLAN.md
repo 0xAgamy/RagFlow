@@ -27,7 +27,7 @@ public API surface unless a phase explicitly says so.
 |---|---|---|
 | Document loading | `langchain_core.documents.Document` adopted (task 1); real `TextLoader`/`PyMuPDFLoader` via temp file in `get_file_loader` (task 2), original `source` preserved in metadata | LangChain loaders producing `langchain_core.documents.Document` |
 | Chunking | `RecursiveCharacterTextSplitter` via infrastructure adapter behind application port (tasks 3, 8); `process_file_content` stamps `source`/`project_id`/`asset_id`/`file_id`/`chunkd_order` per chunk (task 4); custom splitter deleted (task 7) | `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size`, metadata propagated |
-| Embeddings/generation | Custom `LLMInterface` ABC; sync hand-written `OpenAIProvider` / `CoHereProvider` (`generate_text`, `embed_text`, `construct_prompt`); providers mutate the caller's `chat_history` list | LangChain `Embeddings` + chat models (`ainvoke`), factory returns LC objects |
+| Embeddings/generation | LangChain-backed providers behind `LLMProviderFactory` exposing `.chat_model`/`.embeddings` (Phase 2 task 1) with the old sync surface as a compat shim; hand-written providers remain until the Phase 2 cleanup task | LangChain `Embeddings` + chat models (`ainvoke`), factory returns LC objects |
 | Prompt templates | `TemplateParser` over `string.Template` locale files (`en`/`ar`) | `ChatPromptTemplate` built from the same locale strings |
 | Vector DB | Custom async `VectorDBInterface` with `QdrantDBProvider` / `PgVectorProvider`; collection name `collection_{embedding_size}_{project_id}`; point/record ids = chunk ids | LangChain `VectorStore` implementations (or adapters) exposing retrievers; same naming/id conventions |
 | RAG answering | `NLPController.answer_rag_question` manually embeds, searches, concatenates prompts, calls `generate_text` | LCEL/Runnable chain: retriever → context assembly → prompt → LLM |
@@ -141,7 +141,7 @@ metadata-carrying) chunks; controller/task tests updated and green.
 
 Replace `LLMInterface` + hand-written providers.
 
-- [ ] Add `langchain-openai` (`OpenAIEmbeddings`, `ChatOpenAI`) and
+- [x] Add `langchain-openai` (`OpenAIEmbeddings`, `ChatOpenAI`) and
       `langchain-cohere` (`CohereEmbeddings`, `ChatCohere`) wiring behind
       `LLMProviderFactory`, driven by the existing settings
       (model ids, `DEFAULT_GENERATION_TEMPERATURE`,
