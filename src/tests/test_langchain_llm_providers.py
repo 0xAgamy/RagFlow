@@ -142,6 +142,20 @@ class FakeAsyncChatModel:
         return SimpleNamespace(content="async generated")
 
 
+class FakeAsyncCohereEmbeddings:
+    def __init__(self):
+        self.document_calls = []
+        self.query_calls = []
+
+    async def aembed_documents(self, texts):
+        self.document_calls.append(texts)
+        return [[0.1, 0.2] for _ in texts]
+
+    async def aembed_query(self, text):
+        self.query_calls.append(text)
+        return [0.3, 0.4]
+
+
 def run(awaitable):
     return asyncio.run(awaitable)
 
@@ -159,6 +173,20 @@ def test_agenerate_messages_uses_ainvoke_and_binds_generation_params():
     assert result == "async generated"
     assert fake_chat.calls == [messages]
     assert fake_chat.bound_kwargs == {"temperature": 0.3, "max_tokens": 99}
+
+
+def test_cohere_aembed_text_preserves_input_type_distinction():
+    provider = LangChainCohereProvider(api_key="test", default_input_max_characters=5)
+    fake_embeddings = FakeAsyncCohereEmbeddings()
+    provider.embeddings = fake_embeddings
+
+    assert run(provider.aembed_text("question", document_type="query")) == [[0.3, 0.4]]
+    assert fake_embeddings.query_calls == ["quest"]
+
+    assert run(provider.aembed_text(["document"], document_type="document")) == [
+        [0.1, 0.2]
+    ]
+    assert fake_embeddings.document_calls == [["docum"]]
 
 
 def test_openai_aembed_text_uses_aembed_documents():

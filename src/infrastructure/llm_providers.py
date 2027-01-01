@@ -252,4 +252,11 @@ class LangChainCohereProvider(_LangChainProviderBase):
         return self.embeddings.embed_documents(truncated)
 
     async def _aembed_texts(self, texts, document_type):
-        return await self.embeddings.aembed_documents(texts)
+        # LC CohereEmbeddings maps aembed_query -> search_query and
+        # aembed_documents -> search_document input types.
+        truncated = [self.process_text(text) for text in texts]
+        if document_type == DocumentTypeEnum.QUERY.value:
+            return [
+                await self.embeddings.aembed_query(text) for text in truncated
+            ]
+        return await self.embeddings.aembed_documents(truncated)
