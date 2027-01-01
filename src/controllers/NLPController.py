@@ -1,6 +1,7 @@
 from .BaseController import BaseController
 from models.db_schemes import Project, DataChunk
 from stores.llm.LLMEnums import DocumentTypeEnum
+from langchain_core.messages import HumanMessage, SystemMessage
 from typing import List
 import json
 class NLPController(BaseController):
@@ -118,14 +119,21 @@ class NLPController(BaseController):
             "query":query
         })
 
-        chat_history=[
-             self.generation_client.construct_prompt(
-                 prompt=system_prompt,
-                 role=self.generation_client.enums.SYSTEM.value
-             )
-        ]
         full_prompt="\n\n".join([document_prompt,footer_prompt])
-        answer= self.generation_client.generate_text(prompt=full_prompt,
-                                                     chat_history=chat_history)
+        messages=[
+            SystemMessage(
+                content=self.generation_client.process_text(system_prompt)
+            ),
+            HumanMessage(
+                content=self.generation_client.process_text(full_prompt)
+            ),
+        ]
+        answer= await self.generation_client.agenerate_messages(messages)
+
+        # Preserve the existing return contract for routes: history as
+        # role/content dicts, even though generation used LC messages.
+        chat_history=[
+            {"role": "system", "content": messages[0].content}
+        ]
 
         return answer, full_prompt, chat_history

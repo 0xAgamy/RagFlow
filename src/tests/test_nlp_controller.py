@@ -4,6 +4,8 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
+from langchain_core.messages import HumanMessage, SystemMessage
+
 from controllers.NLPController import NLPController
 from stores.llm.templates.template_parser import TemplateParser
 
@@ -59,17 +61,14 @@ class FakeEmbeddingClient:
 
 class FakeGenerationClient:
     def __init__(self):
-        self.enums = SimpleNamespace(SYSTEM=SimpleNamespace(value="system"))
-        self.generated_prompts: list[dict[str, Any]] = []
+        self.generated_messages: list[list[Any]] = []
         self.answer = "A grounded answer"
 
-    def construct_prompt(self, prompt: str, role: str):
-        return {"role": role, "content": prompt}
+    def process_text(self, text: str):
+        return text
 
-    def generate_text(self, prompt, chat_history, **kwargs):
-        self.generated_prompts.append(
-            {"prompt": prompt, "chat_history": chat_history, **kwargs}
-        )
+    async def agenerate_messages(self, messages, **kwargs):
+        self.generated_messages.append(list(messages))
         return self.answer
 
 
@@ -252,8 +251,10 @@ def test_answer_rag_question_builds_prompt_from_retrieved_documents(
     assert "DOC 2: The LLM uses that context." in prompt
     assert "QUESTION: What is retrieval?" in prompt
     assert history == [{"role": "system", "content": "SYSTEM"}]
-    assert generation_client.generated_prompts[0]["prompt"] == prompt
-    assert generation_client.generated_prompts[0]["chat_history"] == history
+    messages = generation_client.generated_messages[0]
+    assert isinstance(messages[0], SystemMessage)
+    assert isinstance(messages[1], HumanMessage)
+    assert messages[1].content == prompt
 
 
 def test_answer_rag_question_exact_prompt_characterization(test_settings):
@@ -287,9 +288,8 @@ def test_answer_rag_question_exact_prompt_characterization(test_settings):
         "QUESTION: What is retrieval?"
     )
     assert history == [{"role": "system", "content": "SYSTEM"}]
-    assert generation_client.generated_prompts == [
-        {"prompt": prompt, "chat_history": history}
-    ]
+    messages = generation_client.generated_messages[0]
+    assert [message.content for message in messages] == ["SYSTEM", prompt]
 
 
 def test_answer_rag_question_returns_empty_tuple_without_documents(

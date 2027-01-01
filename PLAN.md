@@ -150,7 +150,7 @@ Replace `LLMInterface` + hand-written providers.
       exposing `chat_model` (a `BaseChatModel`) and `embeddings`
       (an `Embeddings` instance, async `aembed_documents`/`aembed_query`)
       so `NLPController` and tasks can be migrated one call site at a time
-- [ ] Replace `construct_prompt` dict-building with LC message types
+- [x] Replace `construct_prompt` dict-building with LC message types
       (`SystemMessage`/`HumanMessage`/`ChatPromptTemplate` values)
 - [ ] Fix by construction: no mutation of caller's history list, no sync SDK
       calls on the event loop (use `ainvoke`/`aembed_*`)
