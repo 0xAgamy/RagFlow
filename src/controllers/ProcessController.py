@@ -1,6 +1,3 @@
-from .BaseController import BaseController
-from .ProjectController import ProjectController
-
 from application.document_service import DocumentService
 from domain.documents import ChunkingOptions
 from infrastructure.documents import (
@@ -10,18 +7,18 @@ from infrastructure.documents import (
 import os
 
 
-class ProcessController(BaseController):
+class ProcessController:
     """Facade over the application DocumentService (see PLAN.md Phase 1).
 
     Kept for existing callers/imports until the Phase 7 folder restructure;
     loading/splitting itself lives in infrastructure adapters behind
     application ports, orchestrated by `application.document_service`.
+    Collaborators are built here for now and move to the composition root
+    with the remaining migrated services in later phases.
     """
 
     def __init__(self, project_id: str):
-        super().__init__()
         self.project_id = project_id
-        self.project_path = ProjectController().get_project_path(project_id=project_id)
         self.document_service = DocumentService(
             loader=LangChainDocumentLoader(),
             splitter=LangChainDocumentSplitter(),

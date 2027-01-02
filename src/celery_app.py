@@ -1,57 +1,23 @@
 from celery import Celery
 from helpers.config import get_settings
-from stores.storage.StorageProviderFactory import StorageFactory
-from stores.llm.LLMProviderFactory import LLMProviderFactory
-from stores.vectordb.VectorDBProviderFactory import VectorDBProviderFactory
-from stores.llm.templates.template_parser import TemplateParser
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from infrastructure.composition import build_dependencies
 settings= get_settings()
 
 
 
 async def get_setup_utils():
-    settings=get_settings()
-    postgres_conn= f"postgresql+asyncpg://{settings.POSTGRES_USERNAME}:{settings.POSTGRES_PASSWORD}@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_MAIN_DATABASE}"
-    
-    db_engine=create_async_engine(postgres_conn)
-    
-    db_client= sessionmaker(
-        db_engine,
-        class_=AsyncSession,
-        expire_on_commit=False
-
-    )
-
-    storage_provider_factory= StorageFactory(settings)
-    storage_client= storage_provider_factory.create()
-    llm_provider_factory=LLMProviderFactory(settings)
-    vectordb_provider_factory=VectorDBProviderFactory(config=settings,db_client=db_client)
-    generation_client=llm_provider_factory.create(provider=settings.GENERATION_BACKEND)
-    generation_client.set_generation_model(model_id=settings.GENERATION_MODEL_ID)
-
-    embedding_client= llm_provider_factory.create(provider=settings.EMBEDDING_BACKEND)
-    embedding_client.set_embedding_model(model_id=settings.EMBEDING_MODEL_ID,
-                                            embedding_size=settings.EMBEDDING_MODEL_SIZE)
-    
-    vectordb_client=vectordb_provider_factory.create(
-        provider=settings.VECTOR_DB_BACKEND
-    )
-    await vectordb_client.connect()
-    template_parser=TemplateParser(
-        language=settings.DEFAULT_LANGUAGE
-    )
+    deps = await build_dependencies(settings)
     return (
-        db_engine,
-        db_client,
-        llm_provider_factory,
-        vectordb_provider_factory,
-        storage_provider_factory,
-        generation_client,
-        embedding_client,
-        vectordb_client,
-        template_parser,
-        storage_client
+        deps.db_engine,
+        deps.db_client,
+        deps.llm_factory,
+        deps.vector_factory,
+        deps.storage_factory,
+        deps.generation_client,
+        deps.embedding_client,
+        deps.vectordb_client,
+        deps.template_parser,
+        deps.storage_client,
     )
 
 

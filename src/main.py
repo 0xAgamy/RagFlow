@@ -2,58 +2,27 @@ from fastapi import FastAPI
 from contextlib import asynccontextmanager
 
 
-from helpers.config import get_settings
-from routes import base,data, nlp
-from stores.llm.LLMProviderFactory import LLMProviderFactory
-from stores.vectordb.VectorDBProviderFactory import VectorDBProviderFactory
-from stores.llm.templates.template_parser import TemplateParser
-
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker
-from stores.storage.StorageProviderFactory import StorageFactory
+from infrastructure.composition import build_dependencies
+from routes import base, data, nlp
 
 from utils.metrics import setup_metrics
 
-async def startup_span(app:FastAPI):
-    settings=get_settings()
-    postgres_conn= f"postgresql+asyncpg://{settings.POSTGRES_USERNAME}:{settings.POSTGRES_PASSWORD}@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_MAIN_DATABASE}"
-    
-    app.db_engine=create_async_engine(postgres_conn)
-    
-    app.db_client= sessionmaker(
-        app.db_engine,
-        class_=AsyncSession,
-        expire_on_commit=False
 
-    )
+async def startup_span(app: FastAPI):
+    deps = await build_dependencies()
 
-    storage_provider_factory= StorageFactory(settings)
-    app.storage_client= storage_provider_factory.create()
-    llm_provider_factory=LLMProviderFactory(settings)
-    vectordb_provider_factory=VectorDBProviderFactory(config=settings,db_client=app.db_client)
-    app.generation_client=llm_provider_factory.create(provider=settings.GENERATION_BACKEND)
-    app.generation_client.set_generation_model(model_id=settings.GENERATION_MODEL_ID)
-
-    app.embedding_client= llm_provider_factory.create(provider=settings.EMBEDDING_BACKEND)
-    app.embedding_client.set_embedding_model(model_id=settings.EMBEDING_MODEL_ID,
-                                             embedding_size=settings.EMBEDDING_MODEL_SIZE)
-    
-    app.vectordb_client=vectordb_provider_factory.create(
-        provider=settings.VECTOR_DB_BACKEND
-    )
-    await app.vectordb_client.connect()
-    app.template_parser=TemplateParser(
-        language=settings.DEFAULT_LANGUAGE
-    )
+    app.db_engine = deps.db_engine
+    app.db_client = deps.db_client
+    app.storage_client = deps.storage_client
+    app.generation_client = deps.generation_client
+    app.embedding_client = deps.embedding_client
+    app.vectordb_client = deps.vectordb_client
+    app.template_parser = deps.template_parser
 
 
-async def shutdown_span(app:FastAPI):
+async def shutdown_span(app: FastAPI):
     await app.db_engine.dispose()
     await app.vectordb_client.disconnect()
-
-    
-
-
 
 
 @asynccontextmanager
@@ -62,7 +31,8 @@ async def lifespan(app: FastAPI):
     yield
     await shutdown_span(app)
 
-app=FastAPI(lifespan=lifespan)
+
+app = FastAPI(lifespan=lifespan)
 setup_metrics(app=app)
 app.include_router(base.base_router)
 app.include_router(data.data_router)

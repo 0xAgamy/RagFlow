@@ -1,4 +1,3 @@
-from .BaseController import BaseController
 from application.dtos import ChatMessageDTO
 from application.ports import ChatPort, EmbeddingsPort
 from models.db_schemes import Project, DataChunk
@@ -6,7 +5,7 @@ from typing import List
 import json
 
 
-class NLPController(BaseController):
+class NLPController:
     """Application service for indexing/search/RAG over injected ports."""
 
     def __init__(
@@ -16,7 +15,6 @@ class NLPController(BaseController):
         embedding_client: EmbeddingsPort,
         template_parser,
     ):
-        super().__init__()
         self.vectordb_client = vectordb_client
         self.generation_client = generation_client
         self.embedding_client = embedding_client

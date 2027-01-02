@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import main as main_module
+from infrastructure import composition
 
 
 def run(awaitable):
@@ -32,10 +33,8 @@ class FakeVectorClient:
         self.disconnected = True
 
 
-def test_startup_and_shutdown_configure_application_clients(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    settings = SimpleNamespace(
+def make_settings():
+    return SimpleNamespace(
         POSTGRES_USERNAME="user",
         POSTGRES_PASSWORD="password",
         POSTGRES_HOST="db",
@@ -50,7 +49,45 @@ def test_startup_and_shutdown_configure_application_clients(
         VECTOR_DB_BACKEND="QDRANT",
         DEFAULT_LANGUAGE="en",
     )
+
+
+def test_startup_and_shutdown_configure_application_clients(
+    monkeypatch: pytest.MonkeyPatch,
+):
     app = SimpleNamespace()
+    engine = FakeEngine()
+    vector_client = FakeVectorClient()
+    deps = SimpleNamespace(
+        db_engine=engine,
+        db_client=object(),
+        storage_client=object(),
+        generation_client=object(),
+        embedding_client=object(),
+        vectordb_client=vector_client,
+        template_parser=object(),
+    )
+
+    async def fake_build_dependencies():
+        return deps
+
+    monkeypatch.setattr(main_module, "build_dependencies", fake_build_dependencies)
+
+    run(main_module.startup_span(app))
+    assert app.db_engine is deps.db_engine
+    assert app.db_client is deps.db_client
+    assert app.storage_client is deps.storage_client
+    assert app.generation_client is deps.generation_client
+    assert app.embedding_client is deps.embedding_client
+    assert app.vectordb_client is vector_client
+    assert app.template_parser is deps.template_parser
+
+    run(main_module.shutdown_span(app))
+    assert engine.disposed is True
+    assert vector_client.disconnected is True
+
+
+def test_build_dependencies_wires_all_adapters(monkeypatch: pytest.MonkeyPatch):
+    settings = make_settings()
     engine = FakeEngine()
     vector_client = FakeVectorClient()
     storage_client = object()
@@ -105,27 +142,23 @@ def test_startup_and_shutdown_configure_application_clients(
         def __init__(self, language):
             calls.parser_languages.append(language)
 
-    monkeypatch.setattr(main_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(main_module, "create_async_engine", create_engine)
-    monkeypatch.setattr(main_module, "sessionmaker", make_session_factory)
-    monkeypatch.setattr(main_module, "StorageFactory", FakeStorageFactory)
-    monkeypatch.setattr(main_module, "LLMProviderFactory", FakeLLMFactory)
-    monkeypatch.setattr(
-        main_module,
-        "VectorDBProviderFactory",
-        FakeVectorFactory,
-    )
-    monkeypatch.setattr(main_module, "TemplateParser", FakeTemplateParser)
+    monkeypatch.setattr(composition, "create_async_engine", create_engine)
+    monkeypatch.setattr(composition, "sessionmaker", make_session_factory)
+    monkeypatch.setattr(composition, "StorageFactory", FakeStorageFactory)
+    monkeypatch.setattr(composition, "LLMProviderFactory", FakeLLMFactory)
+    monkeypatch.setattr(composition, "VectorDBProviderFactory", FakeVectorFactory)
+    monkeypatch.setattr(composition, "TemplateParser", FakeTemplateParser)
 
-    run(main_module.startup_span(app))
-    assert app.db_engine is engine
-    assert app.db_client.db_engine is engine
-    assert app.db_client.kwargs["class_"] is main_module.AsyncSession
-    assert app.db_client.kwargs["expire_on_commit"] is False
-    assert app.storage_client is storage_client
-    assert app.generation_client is generation_client
-    assert app.embedding_client is embedding_client
-    assert app.vectordb_client is vector_client
+    deps = run(composition.build_dependencies(settings))
+
+    assert deps.db_engine is engine
+    assert deps.db_client.db_engine is engine
+    assert deps.db_client.kwargs["class_"] is composition.AsyncSession
+    assert deps.db_client.kwargs["expire_on_commit"] is False
+    assert deps.storage_client is storage_client
+    assert deps.generation_client is generation_client
+    assert deps.embedding_client is embedding_client
+    assert deps.vectordb_client is vector_client
     assert vector_client.connected is True
     assert calls.engine_urls == [
         "postgresql+asyncpg://user:password@db:5432/rag"
@@ -133,7 +166,6 @@ def test_startup_and_shutdown_configure_application_clients(
     assert calls.generation_models == ["generation-model"]
     assert calls.embedding_models == [("embedding-model", 384)]
     assert calls.parser_languages == ["en"]
-
-    run(main_module.shutdown_span(app))
-    assert engine.disposed is True
-    assert vector_client.disconnected is True
+    assert calls.llm_init == [settings]
+    assert calls.storage_init == [settings]
+    assert calls.vector_init == [(settings, deps.db_client)]

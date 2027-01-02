@@ -27,7 +27,7 @@ public API surface unless a phase explicitly says so.
 |---|---|---|
 | Document loading | `langchain_core.documents.Document` adopted (task 1); real `TextLoader`/`PyMuPDFLoader` via temp file in `get_file_loader` (task 2), original `source` preserved in metadata | LangChain loaders producing `langchain_core.documents.Document` |
 | Chunking | `RecursiveCharacterTextSplitter` via infrastructure adapter behind application port (tasks 3, 8); `process_file_content` stamps `source`/`project_id`/`asset_id`/`file_id`/`chunkd_order` per chunk (task 4); custom splitter deleted (task 7) | `RecursiveCharacterTextSplitter` honouring `chunk_size`/`overlap_size`, metadata propagated |
-| Embeddings/generation | LangChain-backed providers behind `LLMProviderFactory` exposing `.chat_model`/`.embeddings` (task 1); `NLPController` migrated to async LC calls with `SystemMessage`/`HumanMessage` (tasks 2–5, Cohere input types preserved, no caller-history mutation); sync provider surface remains as shim until the Phase 2 cleanup task | LangChain `Embeddings` + chat models (`ainvoke`), factory returns LC objects |
+| Embeddings/generation | Infrastructure LLM adapters implement application `ChatPort`/`EmbeddingsPort` with application DTOs (Phase 2 complete); `NLPController` depends only on the ports and calls async `agenerate`/`embed_*`; sync shim removed, hand-written providers remain unused until Phase 7 cleanup | LangChain `Embeddings` + chat models (`ainvoke`), factory returns LC objects |
 | Prompt templates | `TemplateParser` over `string.Template` locale files (`en`/`ar`) | `ChatPromptTemplate` built from the same locale strings |
 | Vector DB | Custom async `VectorDBInterface` with `QdrantDBProvider` / `PgVectorProvider`; collection name `collection_{embedding_size}_{project_id}`; point/record ids = chunk ids | LangChain `VectorStore` implementations (or adapters) exposing retrievers; same naming/id conventions |
 | RAG answering | `NLPController.answer_rag_question` manually embeds, searches, concatenates prompts, calls `generate_text` | LCEL/Runnable chain: retriever → context assembly → prompt → LLM |
@@ -158,14 +158,14 @@ Replace `LLMInterface` + hand-written providers.
       embeddings API; preserve OpenAI `base_url` support
 - [x] Unknown provider now raises (match `VectorDBProviderFactory` behaviour)
       instead of factory returning `None`
-- [ ] Tests: factory returns LC types per backend; fake embeddings/chat models
+- [x] Tests: factory returns LC types per backend; fake embeddings/chat models
       drive controller tests; truncation of over-long inputs still applied
 - [x] (Clean Architecture) Define application ports for chat/embeddings
       (`Protocol`s in `src/application/ports/` with application-owned DTOs
       for messages/requests/results — no LangChain/vendor types in port
       signatures); infrastructure LLM adapters implement the ports and map
       LC/SDK types inside the adapter only
-- [ ] (Clean Architecture) Unify the composition root: one factory imported
+- [x] (Clean Architecture) Unify the composition root: one factory imported
       only by `main.py`/`celery_app.py` that builds concrete adapters and
       injects them (plus `Settings`) into application services via
       constructors — replacing the duplicated wiring in `startup_span` /
