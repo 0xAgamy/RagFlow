@@ -156,7 +156,7 @@ Replace `LLMInterface` + hand-written providers.
       calls on the event loop (use `ainvoke`/`aembed_*`)
 - [x] Preserve Cohere query/document `input_type` distinction via the LC
       embeddings API; preserve OpenAI `base_url` support
-- [ ] Unknown provider now raises (match `VectorDBProviderFactory` behaviour)
+- [x] Unknown provider now raises (match `VectorDBProviderFactory` behaviour)
       instead of factory returning `None`
 - [ ] Tests: factory returns LC types per backend; fake embeddings/chat models
       drive controller tests; truncation of over-long inputs still applied

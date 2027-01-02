@@ -76,8 +76,9 @@ def test_llm_factory_creates_cohere_provider(monkeypatch: pytest.MonkeyPatch):
     assert captured["api_key"] == "cohere-key"
 
 
-def test_llm_factory_returns_none_for_unknown_provider():
-    assert LLMProviderFactory(llm_config()).create("UNKNOWN") is None
+def test_llm_factory_raises_for_unknown_provider():
+    with pytest.raises(ValueError, match=r"Unsupported LLM provider 'UNKNOWN'"):
+        LLMProviderFactory(llm_config()).create("UNKNOWN")
 
 
 def test_vector_factory_creates_qdrant_provider(

@@ -29,6 +29,9 @@ class LLMProviderFactory:
             )
 
 
-        return None
+        raise ValueError(
+            f"Unsupported LLM provider {provider!r}; "
+            f"expected one of {[e.value for e in LLMEnums]}"
+        )
 
 
