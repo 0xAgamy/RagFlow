@@ -4,8 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
+from application.dtos import ChatMessageDTO
 from controllers.NLPController import NLPController
 from stores.llm.templates.template_parser import TemplateParser
 
@@ -54,9 +53,13 @@ class FakeEmbeddingClient:
         self.embed_calls: list[dict[str, Any]] = []
         self.embeddings = [[0.1, 0.2, 0.3]]
 
-    async def aembed_text(self, text, document_type=None):
-        self.embed_calls.append({"text": text, "document_type": document_type})
+    async def embed_documents(self, texts):
+        self.embed_calls.append({"method": "embed_documents", "text": texts})
         return self.embeddings
+
+    async def embed_query(self, text):
+        self.embed_calls.append({"method": "embed_query", "text": text})
+        return self.embeddings[0] if self.embeddings else []
 
 
 class FakeGenerationClient:
@@ -64,10 +67,7 @@ class FakeGenerationClient:
         self.generated_messages: list[list[Any]] = []
         self.answer = "A grounded answer"
 
-    def process_text(self, text: str):
-        return text
-
-    async def agenerate_messages(self, messages, **kwargs):
+    async def agenerate(self, messages, **kwargs):
         self.generated_messages.append(list(messages))
         return self.answer
 
@@ -152,7 +152,7 @@ def test_index_into_vector_db_embeds_and_inserts_all_chunks(
 
     assert result is True
     assert embedding_client.embed_calls == [
-        {"text": ["first", "second"], "document_type": "document"}
+        {"method": "embed_documents", "text": ["first", "second"]}
     ]
     assert vector_db.create_calls == [
         {
@@ -190,7 +190,7 @@ def test_search_vector_db_collection_uses_first_query_embedding(
         ("cached result", 0.9)
     ]
     assert embedding_client.embed_calls == [
-        {"text": "What is RAG?", "document_type": "query"}
+        {"method": "embed_query", "text": "What is RAG?"}
     ]
     assert vector_db.search_calls == [
         {
@@ -252,9 +252,8 @@ def test_answer_rag_question_builds_prompt_from_retrieved_documents(
     assert "QUESTION: What is retrieval?" in prompt
     assert history == [{"role": "system", "content": "SYSTEM"}]
     messages = generation_client.generated_messages[0]
-    assert isinstance(messages[0], SystemMessage)
-    assert isinstance(messages[1], HumanMessage)
-    assert messages[1].content == prompt
+    assert messages[0] == ChatMessageDTO(role="system", content="SYSTEM")
+    assert messages[1] == ChatMessageDTO(role="user", content=prompt)
 
 
 def test_answer_rag_question_exact_prompt_characterization(test_settings):

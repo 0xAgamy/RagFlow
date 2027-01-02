@@ -1,16 +1,26 @@
 from .BaseController import BaseController
+from application.dtos import ChatMessageDTO
+from application.ports import ChatPort, EmbeddingsPort
 from models.db_schemes import Project, DataChunk
-from stores.llm.LLMEnums import DocumentTypeEnum
-from langchain_core.messages import HumanMessage, SystemMessage
 from typing import List
 import json
+
+
 class NLPController(BaseController):
-    def __init__(self,vectordb_client,generation_client,embedding_client,template_parser):
+    """Application service for indexing/search/RAG over injected ports."""
+
+    def __init__(
+        self,
+        vectordb_client,
+        generation_client: ChatPort,
+        embedding_client: EmbeddingsPort,
+        template_parser,
+    ):
         super().__init__()
-        self.vectordb_client=vectordb_client
-        self.generation_client=generation_client
-        self.embedding_client=embedding_client
-        self.template_parser=template_parser
+        self.vectordb_client = vectordb_client
+        self.generation_client = generation_client
+        self.embedding_client = embedding_client
+        self.template_parser = template_parser
 
     def create_collection_name(self, project_id:str):
         return f"collection_{self.vectordb_client.default_vector_size}_{project_id}".strip()
@@ -43,8 +53,7 @@ class NLPController(BaseController):
         texts= [c.chunk_text for c in chunks ]
         metadata= [c.chunk_metadata for c in chunks]
 
-        vectors=await self.embedding_client.aembed_text(text=texts,
-                                             document_type=DocumentTypeEnum.DOCUMENT.value)
+        vectors=await self.embedding_client.embed_documents(texts)
 
         # create collection if not exists 
         is_created=await self.vectordb_client.create_collection(
@@ -72,14 +81,8 @@ class NLPController(BaseController):
         project_id=project.project_id
         )
          
-        vectors= await self.embedding_client.aembed_text(text=text,
-                                                document_type=DocumentTypeEnum.QUERY.value)
-        
-        if not vectors or len(vectors)==0:
-            return False
-        
-        if isinstance(vectors,list) and len(vectors ) >0 :
-            query_vector= vectors[0]
+        query_vector= await self.embedding_client.embed_query(text)
+
         if not query_vector:
             return False
         
@@ -121,17 +124,13 @@ class NLPController(BaseController):
 
         full_prompt="\n\n".join([document_prompt,footer_prompt])
         messages=[
-            SystemMessage(
-                content=self.generation_client.process_text(system_prompt)
-            ),
-            HumanMessage(
-                content=self.generation_client.process_text(full_prompt)
-            ),
+            ChatMessageDTO(role="system", content=system_prompt),
+            ChatMessageDTO(role="user", content=full_prompt),
         ]
-        answer= await self.generation_client.agenerate_messages(messages)
+        answer= await self.generation_client.agenerate(messages)
 
         # Preserve the existing return contract for routes: history as
-        # role/content dicts, even though generation used LC messages.
+        # role/content dicts, even though generation used port DTOs.
         chat_history=[
             {"role": "system", "content": messages[0].content}
         ]

@@ -1,22 +1,23 @@
 """LangChain-backed LLM providers (infrastructure layer).
 
-Phase 2 task 1: `ChatOpenAI`/`OpenAIEmbeddings` and
-`ChatCohere`/`CohereEmbeddings` are wired behind `LLMProviderFactory`.
-The providers expose the LangChain objects as `.chat_model` / `.embeddings`
-and keep the previous provider surface (`set_generation_model`,
-`set_embedding_model`, `generate_text`, `embed_text`, `construct_prompt`,
-`.enums`, `.embedding_size`) as a transitional compatibility shim so
-existing callers keep working until the Phase 2 shim task migrates them
-to the LangChain objects directly.
+Implements the application `ChatPort` / `EmbeddingsPort` protocols with
+`ChatOpenAI`/`OpenAIEmbeddings` and `ChatCohere`/`CohereEmbeddings`.
+LangChain and vendor types are mapped inside this adapter only; the
+application layer sees application DTOs (see `application.dtos`).
+
+Model selection stays explicit via `set_generation_model` /
+`set_embedding_model`, called by the composition root at startup.
 """
 
 import logging
+from typing import Sequence
 
 from langchain_cohere import ChatCohere, CohereEmbeddings
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
-from stores.llm.LLMEnums import CoHereEnums, DocumentTypeEnum, OpenAIEnums
+from application.dtos import ChatMessageDTO
+from stores.llm.LLMEnums import CoHereEnums, OpenAIEnums
 
 
 def _content_to_text(content) -> str:
@@ -33,23 +34,12 @@ def _content_to_text(content) -> str:
     return str(content)
 
 
-def _to_lc_messages(chat_history) -> list[BaseMessage]:
-    messages: list[BaseMessage] = []
-    for item in chat_history or []:
-        if isinstance(item, BaseMessage):
-            messages.append(item)
-        elif isinstance(item, dict):
-            role = item.get("role", "user")
-            content = item.get("content", "")
-            if role == "system":
-                messages.append(SystemMessage(content=str(content)))
-            elif role == "assistant":
-                messages.append(AIMessage(content=str(content)))
-            else:
-                messages.append(HumanMessage(content=str(content)))
-        else:
-            messages.append(HumanMessage(content=str(item)))
-    return messages
+def _role_to_message(role: str, content: str) -> BaseMessage:
+    if role == "system":
+        return SystemMessage(content=content)
+    if role == "assistant":
+        return AIMessage(content=content)
+    return HumanMessage(content=content)
 
 
 class _LangChainProviderBase:
@@ -78,10 +68,10 @@ class _LangChainProviderBase:
     def _build_embeddings(self):
         raise NotImplementedError
 
-    def _embed_texts(self, texts, document_type):
+    async def _aembed_documents(self, texts):
         raise NotImplementedError
 
-    async def _aembed_texts(self, texts, document_type):
+    async def _aembed_query(self, text):
         raise NotImplementedError
 
     def _bind_kwargs(self, max_output_tokens, temperature):
@@ -97,7 +87,7 @@ class _LangChainProviderBase:
             bind_kwargs["max_tokens"] = max_output_tokens
         return bind_kwargs
 
-    # -- transitional compatibility surface --------------------------------
+    # -- model selection (called by the composition root) ------------------
     def set_generation_model(self, model_id: str):
         self.generation_model_id = model_id
         self.chat_model = self._build_chat_model()
@@ -112,13 +102,24 @@ class _LangChainProviderBase:
             text = text[: self.default_input_max_characters]
         return text.strip()
 
-    def construct_prompt(self, prompt: str, role: str):
-        return {"role": role, "content": self.process_text(prompt)}
+    # -- EmbeddingsPort ------------------------------------------------------
+    async def embed_documents(self, texts: Sequence[str]):
+        if self.embeddings is None:
+            self.logger.error("Embedding model was not set")
+            return None
+        return await self._aembed_documents(list(texts))
 
-    def generate_text(
+    async def embed_query(self, text: str):
+        if self.embeddings is None:
+            self.logger.error("Embedding model was not set")
+            return None
+        return await self._aembed_query(text)
+
+    # -- ChatPort ------------------------------------------------------------
+    async def agenerate(
         self,
-        prompt: str,
-        chat_history: list = None,
+        messages: Sequence[ChatMessageDTO],
+        *,
         max_output_tokens: int = None,
         temperature: float = None,
     ):
@@ -128,44 +129,15 @@ class _LangChainProviderBase:
 
         bind_kwargs = self._bind_kwargs(max_output_tokens, temperature)
         model = self.chat_model.bind(**bind_kwargs) if bind_kwargs else self.chat_model
-
-        # Never mutate the caller's history list (the old providers did).
-        messages = _to_lc_messages(chat_history)
-        messages.append(
-            HumanMessage(content=self.process_text(prompt))
-        )
-        response = model.invoke(messages)
+        lc_messages = [
+            _role_to_message(
+                message.role,
+                self.process_text(str(message.content)),
+            )
+            for message in messages
+        ]
+        response = await model.ainvoke(lc_messages)
         return _content_to_text(response.content)
-
-    async def agenerate_messages(
-        self,
-        messages: list,
-        max_output_tokens: int = None,
-        temperature: float = None,
-    ):
-        """Async generation from LC messages (no sync SDK call on the loop)."""
-        if self.chat_model is None:
-            self.logger.error("Generation model was not set")
-            return None
-
-        bind_kwargs = self._bind_kwargs(max_output_tokens, temperature)
-        model = self.chat_model.bind(**bind_kwargs) if bind_kwargs else self.chat_model
-        response = await model.ainvoke(messages)
-        return _content_to_text(response.content)
-
-    def embed_text(self, text, document_type: str = None):
-        if self.embeddings is None:
-            self.logger.error("Embedding model was not set")
-            return None
-        texts = [text] if isinstance(text, str) else list(text)
-        return self._embed_texts(texts, document_type)
-
-    async def aembed_text(self, text, document_type: str = None):
-        if self.embeddings is None:
-            self.logger.error("Embedding model was not set")
-            return None
-        texts = [text] if isinstance(text, str) else list(text)
-        return await self._aembed_texts(texts, document_type)
 
 
 class LangChainOpenAIProvider(_LangChainProviderBase):
@@ -203,12 +175,12 @@ class LangChainOpenAIProvider(_LangChainProviderBase):
             base_url=self.base_url,
         )
 
-    def _embed_texts(self, texts, document_type):
+    async def _aembed_documents(self, texts):
         # The previous OpenAI provider embedded texts untruncated.
-        return self.embeddings.embed_documents(texts)
-
-    async def _aembed_texts(self, texts, document_type):
         return await self.embeddings.aembed_documents(texts)
+
+    async def _aembed_query(self, text):
+        return (await self.embeddings.aembed_documents([text]))[0]
 
 
 class LangChainCohereProvider(_LangChainProviderBase):
@@ -230,7 +202,7 @@ class LangChainCohereProvider(_LangChainProviderBase):
 
     def _build_chat_model(self):
         # ChatCohere has no max_tokens constructor field; max_output_tokens
-        # is bound per call in generate_text (see base class).
+        # is bound per call in agenerate (see base class).
         return ChatCohere(
             model=self.generation_model_id,
             cohere_api_key=self.api_key,
@@ -243,20 +215,11 @@ class LangChainCohereProvider(_LangChainProviderBase):
             cohere_api_key=self.api_key,
         )
 
-    def _embed_texts(self, texts, document_type):
-        # The previous Cohere provider truncated texts and distinguished
-        # query vs document input types.
+    async def _aembed_documents(self, texts):
+        # LC CohereEmbeddings maps aembed_documents -> search_document.
         truncated = [self.process_text(text) for text in texts]
-        if document_type == DocumentTypeEnum.QUERY.value:
-            return [self.embeddings.embed_query(text) for text in truncated]
-        return self.embeddings.embed_documents(truncated)
-
-    async def _aembed_texts(self, texts, document_type):
-        # LC CohereEmbeddings maps aembed_query -> search_query and
-        # aembed_documents -> search_document input types.
-        truncated = [self.process_text(text) for text in texts]
-        if document_type == DocumentTypeEnum.QUERY.value:
-            return [
-                await self.embeddings.aembed_query(text) for text in truncated
-            ]
         return await self.embeddings.aembed_documents(truncated)
+
+    async def _aembed_query(self, text):
+        # LC CohereEmbeddings maps aembed_query -> search_query.
+        return await self.embeddings.aembed_query(self.process_text(text))

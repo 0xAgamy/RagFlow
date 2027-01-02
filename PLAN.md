@@ -160,7 +160,7 @@ Replace `LLMInterface` + hand-written providers.
       instead of factory returning `None`
 - [ ] Tests: factory returns LC types per backend; fake embeddings/chat models
       drive controller tests; truncation of over-long inputs still applied
-- [ ] (Clean Architecture) Define application ports for chat/embeddings
+- [x] (Clean Architecture) Define application ports for chat/embeddings
       (`Protocol`s in `src/application/ports/` with application-owned DTOs
       for messages/requests/results — no LangChain/vendor types in port
       signatures); infrastructure LLM adapters implement the ports and map
